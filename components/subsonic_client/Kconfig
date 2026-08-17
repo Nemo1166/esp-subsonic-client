@@ -1,0 +1,55 @@
+menu "Subsonic Client"
+
+config SUBSONIC_DEFAULT_API_VERSION
+    string "Default API version"
+    default "1.16.1"
+    help
+        Default Subsonic protocol version sent as the 'v' parameter
+        when the caller does not override it via subsonic_client_config_t.
+
+config SUBSONIC_HTTP_TIMEOUT_MS
+    int "HTTP request timeout (ms)"
+    default 5000
+    help
+        Default timeout for metadata HTTP requests when the caller does not
+        override it via subsonic_client_config_t.timeout_ms.
+
+config SUBSONIC_MAX_RESPONSE_SIZE
+    int "Max JSON response buffer size (bytes)"
+    default 65536
+    help
+        Upper bound for buffered JSON responses. Larger responses fail with
+        ESP_ERR_NO_MEM to protect against memory exhaustion.
+        Note: a 37-track album response is ~55KB, getAlbumList2(50) ~33KB;
+        raise this if you query larger lists. Requires a buffer of this size
+        per request (PSRAM first when enabled).
+
+config SUBSONIC_MAX_BINARY_SIZE
+    int "Max binary download size (bytes)"
+    default 1048576
+    help
+        Upper bound for cover art / file downloads streamed to storage.
+        Larger files fail with ESP_ERR_NO_MEM.
+
+config SUBSONIC_USE_PSRAM
+    bool "Allocate buffers from PSRAM when available"
+    default y
+    help
+        Allocate response buffers and list items from PSRAM first when the
+        target has external RAM, falling back to internal RAM otherwise.
+
+config SUBSONIC_ENABLE_PLAYLIST
+    bool "Enable playlist endpoints"
+    default y
+    help
+        Include getPlaylists/getPlaylist/createPlaylist/updatePlaylist/
+        deletePlaylist endpoints. Disable to reduce firmware size.
+
+config SUBSONIC_ENABLE_SCROBBLE
+    bool "Enable scrobble/rating/star endpoints"
+    default y
+    help
+        Include scrobble/setRating/star/unstar endpoints. Disable to reduce
+        firmware size.
+
+endmenu

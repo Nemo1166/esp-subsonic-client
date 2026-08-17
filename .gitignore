@@ -1,0 +1,30 @@
+# Build artifacts
+build/
+sdkconfig
+sdkconfig.old
+sdkconfig.defaults.esp32*
+managed_components/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Logs
+*.log
+
+# Local test / server credentials (do not commit)
+tmp/
+**/.cache/
+
+# Host unit test build artifacts
+tests/unit/build/
