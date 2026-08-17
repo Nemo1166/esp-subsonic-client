@@ -28,3 +28,6 @@ tmp/
 
 # Host unit test build artifacts
 tests/unit/build/
+
+# compote pack output
+dist/
