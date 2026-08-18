@@ -1,5 +1,5 @@
 ## IDF Component Manager Manifest File
-version: "0.1.0"
+version: "0.1.1"
 description: "Board-independent Subsonic / OpenSubsonic REST API client for ESP-IDF"
 url: "https://github.com/nemo1166/esp-subsonic-client"
 license: "MIT"
