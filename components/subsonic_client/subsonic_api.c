@@ -24,6 +24,10 @@ typedef struct {
     char *content_type;   /* malloc 拷贝，http_conn_close 释放 */
 } http_conn_t;
 
+/* 前向声明：错误体解析辅助（定义见后文），供 http_get 与 http_get_to_file 共用 */
+static void parse_xml_error(subsonic_client_handle_t c, const char *body);
+static void http_consume_error_body(subsonic_client_handle_t c, http_conn_t *conn);
+
 static void http_conn_close(http_conn_t *conn)
 {
     if (conn->http != NULL) {
@@ -54,6 +58,7 @@ static esp_err_t http_conn_open(subsonic_client_handle_t c, const char *url, htt
             .url = current,
             .method = HTTP_METHOD_GET,
             .timeout_ms = c->timeout_ms,
+            .cert_pem = c->cert_pem,   /* NULL 时不校验 TLS 证书 */
         };
         esp_http_client_handle_t http = esp_http_client_init(&cfg);
         if (http == NULL) {
@@ -103,6 +108,18 @@ static esp_err_t http_conn_open(subsonic_client_handle_t c, const char *url, htt
         char *next = NULL;
         if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) {
             next = subsonic_strdup(loc);
+        } else if (strncmp(loc, "//", 2) == 0) {
+            /* 协议相对 Location（//host/path）：复用当前 URL 的 scheme */
+            const char *scheme = strstr(current, "://");
+            if (scheme == NULL) {
+                subsonic_free(current);
+                return ESP_FAIL;
+            }
+            size_t base = (size_t)(scheme - current) + 1;   /* 含 ":"，如 "http:" */
+            next = subsonic_malloc(base + strlen(loc) + 1);
+            if (next != NULL) {
+                snprintf(next, base + strlen(loc) + 1, "%.*s%s", (int)base, current, loc);
+            }
         } else if (loc[0] == '/') {
             const char *scheme = strstr(current, "://");
             const char *host = scheme ? scheme + 3 : NULL;
@@ -166,12 +183,19 @@ static esp_err_t http_get(subsonic_client_handle_t c, const char *url, char **bo
             }
         }
         if (err == ESP_OK && total >= CONFIG_SUBSONIC_MAX_RESPONSE_SIZE) {
-            err = ESP_ERR_NO_MEM;
+            /* 已读满缓冲：再探测一字节，仅当仍有数据时才判定响应超限
+             * （恰好等于上限的完整响应不应被误判）。 */
+            char probe;
+            if (esp_http_client_read(conn.http, &probe, 1) > 0) {
+                err = ESP_ERR_NO_MEM;
+            }
         }
         if (err == ESP_OK) {
             body[total] = '\0';
         }
     } else {
+        /* 非 2xx：尝试读取并解析错误文档（json/xml），填充 last_error */
+        http_consume_error_body(c, &conn);
         err = ESP_FAIL;
     }
 
@@ -232,10 +256,42 @@ static void parse_xml_error(subsonic_client_handle_t c, const char *body)
     c->has_last_error = true;
 }
 
+/* 读取错误响应体（≤MAX_RESPONSE_SIZE）并按 Content-Type 尝试解析错误文档，
+ * 填充 last_error；读失败/非 json/xml 时仅忽略。调用方负责随后关闭连接。 */
+static void http_consume_error_body(subsonic_client_handle_t c, http_conn_t *conn)
+{
+    char *body = subsonic_malloc(CONFIG_SUBSONIC_MAX_RESPONSE_SIZE + 1);
+    if (body == NULL) {
+        return;
+    }
+    int total = 0;
+    while (total < CONFIG_SUBSONIC_MAX_RESPONSE_SIZE) {
+        int r = esp_http_client_read(conn->http, body + total,
+                                     CONFIG_SUBSONIC_MAX_RESPONSE_SIZE - total);
+        if (r <= 0) {
+            break;
+        }
+        total += r;
+    }
+    body[total] = '\0';
+    const char *ct = conn->content_type;
+    if (ct != NULL && strstr(ct, "json") != NULL) {
+        cJSON *root = NULL;
+        subsonic_parse_response(c, body, &root);
+        if (root != NULL) {
+            cJSON_Delete(root);
+        }
+    } else if (ct != NULL && strstr(ct, "xml") != NULL) {
+        parse_xml_error(c, body);
+    }
+    subsonic_free(body);
+}
+
 /* 下载二进制端点（getCoverArt/download）到文件；错误文档（json/xml）时返回 ESP_FAIL */
 static esp_err_t http_get_to_file(subsonic_client_handle_t c, const char *url,
                                   const char *path)
 {
+    c->has_last_error = false;
     http_conn_t conn;
     esp_err_t err = http_conn_open(c, url, &conn);
     if (err != ESP_OK) {
@@ -243,46 +299,24 @@ static esp_err_t http_get_to_file(subsonic_client_handle_t c, const char *url,
     }
 
     if (conn.status >= 200 && conn.status < 300) {
-        /* 错误文档识别：xml/json/html/text 开头视为错误；其余（image/audio/octet-stream、
-         * application 系）视为二进制数据。Navidrome 在 f=json 时对 getCoverArt/download 的
-         * 错误响应为 application/json，部分服务器返回 text/xml，故两者都需解析。 */
+        /* 错误文档识别：先排除 image/audio/video 媒体 MIME（即使 image/svg+xml 这类带
+         * +xml/+json 后缀的合法二进制封面），其余含 xml/json/html 或 text/ 前缀者视为
+         * 错误文档。Navidrome 在 f=json 时对 getCoverArt/download 的错误响应为
+         * application/json，部分服务器返回 text/xml，故两者都需解析。 */
         const char *ct = conn.content_type;
-        bool looks_like_error = (ct != NULL) &&
-                                (strstr(ct, "xml") != NULL ||
-                                 strstr(ct, "json") != NULL ||
-                                 strstr(ct, "html") != NULL ||
-                                 strncmp(ct, "text/", 5) == 0);
+        bool looks_like_error = false;
+        if (ct != NULL &&
+            strncmp(ct, "image/", 6) != 0 &&
+            strncmp(ct, "audio/", 6) != 0 &&
+            strncmp(ct, "video/", 6) != 0) {
+            looks_like_error = (strstr(ct, "xml") != NULL ||
+                                strstr(ct, "json") != NULL ||
+                                strstr(ct, "html") != NULL ||
+                                strncmp(ct, "text/", 5) == 0);
+        }
 
         if (looks_like_error) {
-            char *body = subsonic_malloc(CONFIG_SUBSONIC_MAX_RESPONSE_SIZE + 1);
-            if (body == NULL) {
-                err = ESP_ERR_NO_MEM;
-                goto cleanup;
-            }
-            int total = 0;
-            while (total < CONFIG_SUBSONIC_MAX_RESPONSE_SIZE) {
-                int r = esp_http_client_read(conn.http, body + total,
-                                             CONFIG_SUBSONIC_MAX_RESPONSE_SIZE - total);
-                if (r < 0) {
-                    err = ESP_FAIL;
-                    break;
-                }
-                if (r == 0) {
-                    break;
-                }
-                total += r;
-            }
-            body[total] = '\0';
-            if (ct != NULL && strstr(ct, "json") != NULL) {
-                cJSON *root = NULL;
-                subsonic_parse_response(c, body, &root);
-                if (root != NULL) {
-                    cJSON_Delete(root);
-                }
-            } else if (ct != NULL && strstr(ct, "xml") != NULL) {
-                parse_xml_error(c, body);
-            }
-            subsonic_free(body);
+            http_consume_error_body(c, &conn);
             err = ESP_FAIL;
             goto cleanup;
         }
@@ -365,11 +399,14 @@ esp_err_t subsonic_client_init(const subsonic_client_config_t *cfg,
     if (cfg == NULL || out == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (cfg->server == NULL || cfg->client_name == NULL || cfg->server[0] == '\0') {
+    if (cfg->server == NULL || cfg->server[0] == '\0' ||
+        cfg->client_name == NULL || cfg->client_name[0] == '\0') {
         return ESP_ERR_INVALID_ARG;
     }
-    if ((cfg->api_key == NULL || cfg->api_key[0] == '\0') &&
-        (cfg->username == NULL || cfg->password == NULL)) {
+    bool use_api_key = (cfg->api_key != NULL && cfg->api_key[0] != '\0');
+    if (!use_api_key &&
+        (cfg->username == NULL || cfg->username[0] == '\0' ||
+         cfg->password == NULL || cfg->password[0] == '\0')) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -384,11 +421,14 @@ esp_err_t subsonic_client_init(const subsonic_client_config_t *cfg,
     c->api_version = subsonic_strdup((cfg->api_version != NULL && cfg->api_version[0] != '\0')
                                      ? cfg->api_version
                                      : CONFIG_SUBSONIC_DEFAULT_API_VERSION);
-    if (cfg->api_key != NULL && cfg->api_key[0] != '\0') {
+    if (use_api_key) {
         c->api_key = subsonic_strdup(cfg->api_key);
     } else {
         c->username = subsonic_strdup(cfg->username);
         c->password = subsonic_strdup(cfg->password);
+    }
+    if (cfg->cert_pem != NULL && cfg->cert_pem[0] != '\0') {
+        c->cert_pem = subsonic_strdup(cfg->cert_pem);
     }
     c->timeout_ms = cfg->timeout_ms > 0 ? cfg->timeout_ms : CONFIG_SUBSONIC_HTTP_TIMEOUT_MS;
 
@@ -412,12 +452,20 @@ esp_err_t subsonic_client_deinit(subsonic_client_handle_t client)
     if (client == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* 释放前清零敏感信息（密码 / apiKey） */
+    if (client->password != NULL) {
+        memset(client->password, 0, strlen(client->password));
+    }
+    if (client->api_key != NULL) {
+        memset(client->api_key, 0, strlen(client->api_key));
+    }
     subsonic_free(client->server);
     subsonic_free(client->username);
     subsonic_free(client->password);
     subsonic_free(client->api_key);
     subsonic_free(client->client_name);
     subsonic_free(client->api_version);
+    subsonic_free(client->cert_pem);
     subsonic_free(client);
     return ESP_OK;
 }

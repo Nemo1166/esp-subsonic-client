@@ -139,8 +139,32 @@ esp_err_t subsonic_parse_music_folder(cJSON *obj, subsonic_music_folder_t *out)
 
 /* ---------------- 列表解析 ---------------- */
 
+/* parse_list 回调：void 返回 + void* 输出的显式类型包装，避免函数指针类型强转 */
+typedef void (*list_item_fn)(cJSON *obj, void *out);
+
+static void parse_song_item(cJSON *obj, void *out)
+{
+    subsonic_parse_song(obj, (subsonic_song_t *)out);
+}
+static void parse_album_item(cJSON *obj, void *out)
+{
+    subsonic_parse_album(obj, (subsonic_album_t *)out);
+}
+static void parse_artist_item(cJSON *obj, void *out)
+{
+    subsonic_parse_artist(obj, (subsonic_artist_t *)out);
+}
+static void parse_playlist_item(cJSON *obj, void *out)
+{
+    subsonic_parse_playlist(obj, (subsonic_playlist_t *)out);
+}
+static void parse_music_folder_item(cJSON *obj, void *out)
+{
+    subsonic_parse_music_folder(obj, (subsonic_music_folder_t *)out);
+}
+
 static esp_err_t parse_list(cJSON *arr, void *items, size_t item_size, size_t n,
-                            esp_err_t (*parse_one)(cJSON *, void *))
+                            list_item_fn parse_one)
 {
     if (n == 0) {
         return ESP_OK;
@@ -177,7 +201,7 @@ esp_err_t subsonic_parse_song_list(cJSON *arr, subsonic_song_list_t *out)
     }
     out->items = subsonic_malloc(sizeof(subsonic_song_t) * n);
     esp_err_t err = parse_list(arr, out->items, sizeof(subsonic_song_t), n,
-                               (esp_err_t(*)(cJSON *, void *))subsonic_parse_song);
+                               parse_song_item);
     if (err != ESP_OK) {
         subsonic_free(out->items);
         out->items = NULL;
@@ -203,7 +227,7 @@ esp_err_t subsonic_parse_album_list(cJSON *arr, subsonic_album_list_t *out)
     }
     out->items = subsonic_malloc(sizeof(subsonic_album_t) * n);
     esp_err_t err = parse_list(arr, out->items, sizeof(subsonic_album_t), n,
-                               (esp_err_t(*)(cJSON *, void *))subsonic_parse_album);
+                               parse_album_item);
     if (err != ESP_OK) {
         subsonic_free(out->items);
         out->items = NULL;
@@ -229,7 +253,7 @@ esp_err_t subsonic_parse_artist_list(cJSON *arr, subsonic_artist_list_t *out)
     }
     out->items = subsonic_malloc(sizeof(subsonic_artist_t) * n);
     esp_err_t err = parse_list(arr, out->items, sizeof(subsonic_artist_t), n,
-                               (esp_err_t(*)(cJSON *, void *))subsonic_parse_artist);
+                               parse_artist_item);
     if (err != ESP_OK) {
         subsonic_free(out->items);
         out->items = NULL;
@@ -255,7 +279,7 @@ esp_err_t subsonic_parse_playlist_list(cJSON *arr, subsonic_playlist_list_t *out
     }
     out->items = subsonic_malloc(sizeof(subsonic_playlist_t) * n);
     esp_err_t err = parse_list(arr, out->items, sizeof(subsonic_playlist_t), n,
-                               (esp_err_t(*)(cJSON *, void *))subsonic_parse_playlist);
+                               parse_playlist_item);
     if (err != ESP_OK) {
         subsonic_free(out->items);
         out->items = NULL;
@@ -281,7 +305,7 @@ esp_err_t subsonic_parse_music_folder_list(cJSON *arr, subsonic_music_folder_lis
     }
     out->items = subsonic_malloc(sizeof(subsonic_music_folder_t) * n);
     esp_err_t err = parse_list(arr, out->items, sizeof(subsonic_music_folder_t), n,
-                               (esp_err_t(*)(cJSON *, void *))subsonic_parse_music_folder);
+                               parse_music_folder_item);
     if (err != ESP_OK) {
         subsonic_free(out->items);
         out->items = NULL;

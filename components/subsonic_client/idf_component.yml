@@ -6,5 +6,4 @@ license: "MIT"
 dependencies:
   idf:
     version: ">=5.3.0"
-  espressif/cjson: "^1.7.19"
-  ## esp_http_client / mbedtls 为 IDF 内置组件，在 CMakeLists.txt 的 REQUIRES 中声明
+  ## esp_http_client / mbedtls / json(cJSON) 均为 IDF 内置组件，在 CMakeLists.txt 的 PRIV_REQUIRES 中声明

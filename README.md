@@ -1,5 +1,7 @@
 # esp-subsonic-client
 
+[![Component Registry](https://components.espressif.com/components/nemo1166/subsonic_client/badge.svg)](https://components.espressif.com/components/nemo1166/subsonic_client)
+
 面向 **乐鑫 SoC（ESP32 系列）** 的 **板级无关** Subsonic / OpenSubsonic API 客户端组件。
 
 > 本仓库只实现 **Subsonic 协议层**（REST 封装 + 认证 + JSON 解析 + 元数据模型），

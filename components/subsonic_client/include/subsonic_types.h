@@ -17,10 +17,13 @@ typedef struct {
     const char *api_key;       /* OpenSubsonic API Key（可选） */
     const char *client_name;   /* 如 "esp32p4_music" */
     const char *api_version;   /* 如 "1.16.1" */
+    const char *cert_pem;      /* TLS 服务器证书/CA（PEM，NUL 结尾），NULL 表示不校验（默认） */
     int         timeout_ms;    /* HTTP 超时 */
 } subsonic_client_config_t;
 
-/* 不透明句柄：内部深拷贝 config 字符串，使用方释放 config 后句柄仍有效 */
+/* 不透明句柄：内部深拷贝 config 字符串，使用方释放 config 后句柄仍有效。
+ * 线程安全：同一句柄不保证并发安全，请勿在多任务间并发使用；
+ * 需要并发时请为每个任务创建独立句柄，或在外部自行加锁。 */
 typedef struct subsonic_client *subsonic_client_handle_t;
 
 /* 曲目（song） */

@@ -25,6 +25,7 @@ struct subsonic_client {
     char *api_key;
     char *client_name;
     char *api_version;
+    char *cert_pem;       /* TLS 服务器证书/CA（PEM，NUL 结尾），NULL 表示不校验 */
     int   timeout_ms;
     subsonic_error_t last_error;
     bool  has_last_error;
